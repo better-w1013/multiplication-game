@@ -59,9 +59,10 @@ footer{text-align:center;margin-top:16px;color:#6b6078;font-weight:800;font-size
         <button class="food" data-food="feast" data-cost="30">🍖大餐<br><span class="muted">30💫</span></button>
       </div>
     </div>
-    <div class="tabs"><button class="tab active" data-view="mapView">闯关地图</button><button class="tab" data-view="stickerView">贴纸册</button><button class="tab" data-view="wrongView">错题本</button><button class="tab" data-view="parentView">家长记录</button></div>
+    <div class="tabs"><button class="tab active" data-view="mapView">闯关地图</button><button class="tab" data-view="stickerView">贴纸册</button><button class="tab" data-view="gachaView">扭蛋墙</button><button class="tab" data-view="wrongView">错题本</button><button class="tab" data-view="parentView">家长记录</button></div>
     <div id="mapView" class="view active"><div class="mapGrid" id="levels"></div><button class="big orange" id="speakBtn">读一读题目</button></div>
     <div id="stickerView" class="view"><div class="muted" style="margin-bottom:6px">通关一次点亮一张星球贴纸，集齐 6 张有惊喜！</div><div class="stickerGrid" id="stickers"></div></div>
+    <div id="gachaView" class="view"><div class="muted" style="margin-bottom:6px">用 30💫 抽一张随机贴纸，集齐 10 张会有大奖励！</div><div class="stickerGrid" id="gachaGrid"></div><button class="big green" id="gachaBtn">🎁 抽一张（30💫）</button></div>
     <div id="wrongView" class="view"><div class="list" id="wrongList"></div><button class="big orange" id="wrongPractice">练习错题</button></div>
     <div id="parentView" class="view"><div class="list" id="parentStats"></div><button class="big" id="clearBtn">清空练习记录</button></div>
   </aside>
@@ -84,14 +85,21 @@ const PET_STAGES=[{lv:1,emoji:'🥚',name:'龙蛋',exp:0},{lv:2,emoji:'🐣',nam
 const FOOD={apple:{cost:5,full:15,exp:5,face:'🍎'},cake:{cost:15,full:35,exp:15,face:'🍰'},feast:{cost:30,full:70,exp:35,face:'🍖'}};
 const STICKERS=[{id:1,emoji:'🌱',name:'苗圃星球'},{id:2,emoji:'🌳',name:'森林星球'},{id:3,emoji:'⛰️',name:'山谷星球'},{id:4,emoji:'🌌',name:'星海星球'},{id:5,emoji:'🪐',name:'反向星球'},{id:6,emoji:'👑',name:'魔王星球'}];
 const BOSS_FACES=['👾','😈','👺','😵','💀'];
+const DAILY_LEVEL={id:99,name:'每日新题',desc:'每天固定10题',min:1,max:9,size:10,time:10,reverse:'mix'};
+const GACHA_POOL=[{e:'🎈',n:'气球'},{e:'🦄',n:'独角兽'},{e:'⚽',n:'足球'},{e:'🎨',n:'调色板'},{e:'🎁',n:'礼物盒'},{e:'🚀',n:'火箭'},{e:'🍭',n:'棒棒糖'},{e:'🎠',n:'旋转木马'},{e:'🌈',n:'彩虹'},{e:'🦕',n:'恐龙'}];
+const GACHA_COST=30;
 
 // ============ 状态 ============
-const defaultData={sessions:[],wrong:{},totalStars:0,unlocked:1,cleared:[],pet:{full:20,exp:0,mood:'新生'}};
+const defaultData={sessions:[],wrong:{},totalStars:0,unlocked:1,cleared:[],pet:{full:20,exp:0,mood:'新生'},gacha:[],dailyDone:''};
 let data=Object.assign({},defaultData,JSON.parse(localStorage.getItem('mulGameV2')||'{}'));
 data.pet=Object.assign({full:20,exp:0,mood:'新生'},data.pet||{});
 let cur=LEVELS[0],a=3,b=4,answer=12,q='',mode='forward';
 let qIdx=0,right=0,total=0,score=0,gameStarted=false,paused=false,locked=false,qLeft=cur.time,qTick=null,wrongMode=false;
-let bossHP=0,bossMax=0;const isBoss=()=>cur.id===6;
+let bossHP=0,bossMax=0;const isBoss=()=>cur.id===6;const isDaily=()=>cur.id===99;
+let qPool=[];
+function seededRng(seed){let s=seed>>>0;return()=>{s=(s*9301+49297)%233280;return s/233280}}
+function dailySeed(){const d=new Date();return (d.getFullYear()*10000+(d.getMonth()+1)*100+d.getDate())>>>0}
+function buildPool(){qPool=[];const rng=isDaily()?seededRng(dailySeed()):Math.random;for(let x=cur.min;x<=cur.max;x++)for(let y=1;y<=9;y++){const r=cur.reverse;if(r===true){qPool.push({a:x,b:y,r:1});qPool.push({a:x,b:y,r:2})}else if(r==='mix'){qPool.push({a:x,b:y,r:0});qPool.push({a:x,b:y,r:rng()<.5?1:2})}else qPool.push({a:x,b:y,r:0})}for(let i=qPool.length-1;i>0;i--){const j=Math.floor(rng()*(i+1));[qPool[i],qPool[j]]=[qPool[j],qPool[i]]}if(qPool.length>cur.size)qPool=qPool.slice(0,cur.size)}
 const $=id=>document.getElementById(id);
 function save(){localStorage.setItem('mulGameV2',JSON.stringify(data))}
 function today(){return new Date().toLocaleDateString('zh-CN')}
@@ -102,8 +110,7 @@ function renderLevels(){$('levels').innerHTML='';LEVELS.forEach(L=>{const el=doc
 // ============ 题目 ============
 function rand(n,m=1){return Math.floor(Math.random()*(n-m+1))+m}
 function pickWrong(){let keys=Object.keys(data.wrong||{}).filter(k=>data.wrong[k].count>0);if(!keys.length)return null;let k=keys.sort((x,y)=>data.wrong[y].count-data.wrong[x].count)[0];return k.split('x').map(Number)}
-function makeQuestion(){let w=wrongMode?pickWrong():null;if(w){a=w[0];b=w[1]}else{a=rand(cur.max,cur.min);b=rand(9,1)}answer=a*b;let m=cur.reverse;if(m===true)mode='reverse';else if(m==='mix')mode=Math.random()<.5?'reverse':'forward';else mode='forward';if(mode==='reverse'){// 反向题
-  if(Math.random()<.5){q=a+' × ? = '+answer;answer=b}else{q='? × '+b+' = '+answer;answer=a}}else{q=a+' × '+b;answer=a*b}}
+function makeQuestion(){if(wrongMode){let w=pickWrong();if(w){a=w[0];b=w[1];answer=a*b;mode='forward';q=a+' × '+b;return}}if(!qPool.length)buildPool();const item=qPool[qIdx%qPool.length];a=item.a;b=item.b;if(item.r===0){mode='forward';answer=a*b;q=a+' × '+b}else if(item.r===1){mode='reverse';answer=b;q=a+' × ? = '+(a*b)}else{mode='reverse';answer=a;q='? × '+b+' = '+(a*b)}}
 function makeAnswers(){let set=new Set([answer]);while(set.size<4){let v=answer+rand(mode==='reverse'?6:10,-(mode==='reverse'?6:10));if(v>0&&v<=(mode==='reverse'?9:81))set.add(v)}$('answers').innerHTML='';[...set].sort(()=>Math.random()-.5).forEach(v=>{const btn=document.createElement('button');btn.className='answer';btn.textContent=v;btn.onclick=()=>check(v);$('answers').appendChild(btn)})}
 function nextQ(autoStart=gameStarted&&!paused){locked=false;stopQ();if(qIdx>=cur.size){finishLevel();return}makeQuestion();$('question').textContent=q;$('hint').textContent=autoStart?(mode==='reverse'?'反向题：？处填几呢？':'想一想：'+a+' 个 '+b+' 是多少？'):'准备好了点“开始闯关”。';makeAnswers();qLeft=cur.time;updateQ();setAns(autoStart);if(autoStart)startQ();updateTop()}
 
@@ -111,19 +118,21 @@ function nextQ(autoStart=gameStarted&&!paused){locked=false;stopQ();if(qIdx>=cur
 function startQ(){stopQ();qTick=setInterval(()=>{qLeft--;updateQ();if(qLeft<=0)timeoutQ()},1000)}
 function stopQ(){if(qTick){clearInterval(qTick);qTick=null}}
 function updateQ(){$('qTimer').textContent=qLeft+'秒';$('qBar').style.width=Math.max(0,qLeft/cur.time*100)+'%'}
-function timeoutQ(){if(locked)return;locked=true;stopQ();setAns(false);total++;qIdx++;recordWrong();show('时间到⏰','超时了，正确答案是 '+answer+'。','⏰');updateTop();renderAll();setTimeout(()=>{if(gameStarted&&!paused)nextQ(true)},1200)}
+function speakText(text,cb){if(!('speechSynthesis'in window)){if(cb)setTimeout(cb,300);return}speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(text);u.lang='zh-CN';u.rate=.85;let done=false;const fin=()=>{if(done)return;done=true;if(cb)cb()};u.onend=fin;u.onerror=fin;speechSynthesis.speak(u);setTimeout(fin,3500)}
+function speakAnswer(cb){speakText('正确答案是'+answer+'。'+a+'乘'+b+'等于'+(a*b),cb)}
+function timeoutQ(){if(locked)return;locked=true;stopQ();setAns(false);total++;qIdx++;recordWrong();show('时间到⏰','超时了，正确答案是 '+answer+'。','⏰');updateTop();renderAll();speakAnswer(()=>{if(gameStarted&&!paused)nextQ(true)})}
 
 // ============ 作答 ============
 function setAns(en){document.querySelectorAll('.answer').forEach(b=>b.disabled=!en||locked)}
 function recordWrong(){let k=a+'x'+b;data.wrong[k]=data.wrong[k]||{q:a+' × '+b,answer:a*b,count:0,last:''};data.wrong[k].count++;data.wrong[k].last=today();recordSession(false)}
 function recordSession(ok){let d=today();let s=data.sessions.find(x=>x.date===d);if(!s){s={date:d,total:0,right:0,stars:0};data.sessions.unshift(s)}s.total++;if(ok){s.right++;s.stars++}}
-function check(v){if(locked||!gameStarted||paused)return;locked=true;stopQ();setAns(false);total++;qIdx++;let ok=v===answer;if(ok){right++;score++;data.totalStars++;let k=a+'x'+b;if(data.wrong[k]&&data.wrong[k].count>0)data.wrong[k].count--;recordSession(true);if(isBoss()){bossHP=Math.max(0,bossHP-1);hitBoss()}show('太棒啦！✅',isBoss()?'击中魔王！剩余血量 '+bossHP+'/'+bossMax:'答对了！'+(mode==='reverse'?q.replace('?',answer):a+' × '+b+' = '+(a*b)),'😄')}else{let k=a+'x'+b;data.wrong[k]=data.wrong[k]||{q:a+' × '+b,answer:a*b,count:0,last:''};data.wrong[k].count++;data.wrong[k].last=today();recordSession(false);show('再试试～💪','正确答案：'+answer+'。已加入错题本。','🤔')}save();updateTop();renderAll();setTimeout(()=>{if(gameStarted&&!paused){if(isBoss()&&bossHP<=0){finishLevel()}else nextQ(true)}},1000)}
+function check(v){if(locked||!gameStarted||paused)return;locked=true;stopQ();setAns(false);total++;qIdx++;let ok=v===answer;if(ok){right++;score++;data.totalStars++;let k=a+'x'+b;if(data.wrong[k]&&data.wrong[k].count>0)data.wrong[k].count--;recordSession(true);if(isBoss()){bossHP=Math.max(0,bossHP-1);hitBoss()}show('太棒啦！✅',isBoss()?'击中魔王！剩余血量 '+bossHP+'/'+bossMax:'答对了！'+(mode==='reverse'?q.replace('?',answer):a+' × '+b+' = '+(a*b)),'😄')}else{let k=a+'x'+b;data.wrong[k]=data.wrong[k]||{q:a+' × '+b,answer:a*b,count:0,last:''};data.wrong[k].count++;data.wrong[k].last=today();recordSession(false);show('再试试～💪','正确答案：'+answer+'。已加入错题本。','🤔')}save();updateTop();renderAll();const proceed=()=>{if(gameStarted&&!paused){if(isBoss()&&bossHP<=0){finishLevel()}else nextQ(true)}};if(ok){setTimeout(proceed,1000)}else{speakAnswer(proceed)}}
 
 // ============ 关卡结算 ============
-function resetLevel(){qIdx=0;right=0;total=0;score=0;gameStarted=false;paused=false;$('startPauseBtn').textContent='开始闯关';bossMax=cur.size;bossHP=bossMax;renderBoss()}
-function finishLevel(){gameStarted=false;stopQ();setAns(false);let acc=total?right/total:0;let pass=isBoss()?bossHP<=0:acc>=0.8;let bonus=pass?20+cur.id*5:5;data.totalStars+=bonus;let newSticker=false;if(pass&&!data.cleared.includes(cur.id)){data.cleared.push(cur.id);newSticker=true;if(data.unlocked<cur.id+1&&cur.id<LEVELS.length)data.unlocked=cur.id+1}
-if(pass){data.pet.exp+=10+cur.id*3}save();showModal(pass,bonus,acc,newSticker)}
-function showModal(pass,bonus,acc,newSticker){$('modalIcon').textContent=pass?(isBoss()?'💥':'🎉'):'💪';$('modalTitle').textContent=pass?(isBoss()?'打败魔王！':'通关啦！'):'差一点点～';let stickerHtml='';if(newSticker){const s=STICKERS.find(x=>x.id===cur.id);if(s)stickerHtml='<div style="margin-top:8px;font-size:36px">'+s.emoji+'</div><b>点亮了「'+s.name+'」贴纸！</b><br>'}$('modalBody').innerHTML=stickerHtml+(pass?'太棒了！':'再来一次一定行！')+'<br>正确率：'+Math.round(acc*100)+'%<br>本关奖励 '+bonus+' 颗星星💫';$('modalNext').textContent=pass&&data.unlocked>cur.id?'去下一关':'再玩一次';$('modal').classList.add('show');renderAll()}
+function resetLevel(){qIdx=0;right=0;total=0;score=0;gameStarted=false;paused=false;$('startPauseBtn').textContent='开始闯关';bossMax=cur.size;bossHP=bossMax;buildPool();renderBoss()}
+function finishLevel(){gameStarted=false;stopQ();setAns(false);let acc=total?right/total:0;let pass=isBoss()?bossHP<=0:acc>=0.8;let bonus=pass?20+(isDaily()?10:cur.id*5):5;let dailyExtra=0;if(isDaily()&&pass&&data.dailyDone!==today()){dailyExtra=40;data.dailyDone=today()}data.totalStars+=bonus+dailyExtra;let newSticker=false;if(pass&&!isDaily()&&!data.cleared.includes(cur.id)){data.cleared.push(cur.id);newSticker=true;if(data.unlocked<cur.id+1&&cur.id<LEVELS.length)data.unlocked=cur.id+1}
+if(pass){data.pet.exp+=10+(isDaily()?8:cur.id*3)}save();showModal(pass,bonus+dailyExtra,acc,newSticker,dailyExtra>0)}
+function showModal(pass,bonus,acc,newSticker,dailyBonus){$('modalIcon').textContent=pass?(isBoss()?'💥':isDaily()?'📅':'🎉'):'💪';$('modalTitle').textContent=pass?(isBoss()?'打败魔王！':isDaily()?'今日挑战完成！':'通关啦！'):'差一点点～';let extra='';if(newSticker){const s=STICKERS.find(x=>x.id===cur.id);if(s)extra='<div style="margin-top:8px;font-size:36px">'+s.emoji+'</div><b>点亮了「'+s.name+'」贴纸！</b><br>'}if(dailyBonus)extra+='<b style="color:#e5484d">🎁 今日首次通关，额外奖励 40💫！</b><br>';$('modalBody').innerHTML=extra+(pass?'太棒了！':'再来一次一定行！')+'<br>正确率：'+Math.round(acc*100)+'%<br>本关奖励 '+bonus+' 颗星星💫';$('modalNext').textContent=pass&&!isDaily()&&data.unlocked>cur.id?'去下一关':'再玩一次';$('modal').classList.add('show');renderAll()}
 $('modalNext').onclick=()=>{$('modal').classList.remove('show');if(data.unlocked>cur.id){cur=LEVELS[data.unlocked-1]}resetLevel();renderLevels();nextQ(false)};
 $('modalClose').onclick=()=>{$('modal').classList.remove('show');resetLevel();nextQ(false)};
 
@@ -134,8 +143,9 @@ function renderParent(){let ss=data.sessions||[];let all=ss.reduce((n,s)=>n+s.to
 function petStage(){let cur=PET_STAGES[0];PET_STAGES.forEach(s=>{if(data.pet.exp>=s.exp)cur=s});return cur}
 function petMax(){let idx=PET_STAGES.findIndex(s=>s===petStage());return idx<PET_STAGES.length-1?PET_STAGES[idx+1].exp:petStage().exp+100}
 function renderPet(){const s=petStage();$('petFace').textContent=s.emoji;$('petName').textContent=s.name+' · Lv.'+s.lv;const full=Math.max(0,Math.min(100,data.pet.full));$('petFullBar').style.width=full+'%';const cur=data.pet.exp,mx=petMax(),lo=s.exp;$('petExpBar').style.width=Math.min(100,(cur-lo)/(mx-lo)*100)+'%';let mood='😊 心情不错';if(full<20)mood='🥺 有点饿…喂它吃点吧';else if(full<50)mood='😌 还好，可以再吃点';else if(full>90)mood='😋 好满足～';if(s.lv>=5)mood='✨ 闪闪发光！';$('petMood').textContent=mood;document.querySelectorAll('.food').forEach(b=>b.disabled=data.totalStars<Number(b.dataset.cost))}
-function renderAll(){updateTop();renderWrong();renderParent();renderPet();renderLevels();renderStickers();renderBoss()}
+function renderAll(){updateTop();renderWrong();renderParent();renderPet();renderLevels();renderModes();renderStickers();renderGacha();renderBoss()}
 function renderStickers(){$('stickers').innerHTML=STICKERS.map(s=>{const on=data.cleared.includes(s.id);return '<div class="sticker'+(on?' on':'')+'"><span class="stickerEmoji">'+s.emoji+'</span>'+s.name+'<br><span class="muted">'+(on?'已点亮':'未点亮')+'</span></div>'}).join('')}
+function renderGacha(){$('gachaGrid').innerHTML=GACHA_POOL.map((g,i)=>{const on=(data.gacha||[]).includes(i);return '<div class="sticker'+(on?' on':'')+'"><span class="stickerEmoji">'+g.e+'</span>'+g.n+'<br><span class="muted">'+(on?'已获得':'???')+'</span></div>'}).join('');$('gachaBtn').disabled=data.totalStars<GACHA_COST}
 function renderBoss(){const box=$('boss');if(!isBoss()){box.classList.remove('show');return}box.classList.add('show');const ratio=bossMax?bossHP/bossMax:1;$('bossHPBar').style.width=(ratio*100)+'%';let idx=Math.min(BOSS_FACES.length-1,Math.floor((1-ratio)*BOSS_FACES.length));$('bossFace').textContent=bossHP<=0?'💥':BOSS_FACES[idx];$('bossName').textContent='星际魔王 · HP '+bossHP+'/'+bossMax;$('bossHint').textContent=bossHP<=0?'魔王被打败啦！':'答对一题打掉一格血！'}
 function hitBoss(){const f=$('bossFace');f.classList.remove('hit');void f.offsetWidth;f.classList.add('hit')}
 
@@ -155,13 +165,15 @@ function switchView(id){document.querySelectorAll('.tab').forEach(t=>t.classList
 function show(big,msg,face){$('feedback').textContent=big;$('feedback').classList.add('show');$('hint').textContent=msg;setTimeout(()=>$('feedback').classList.remove('show'),800)}
 
 // ============ 顶部关卡pill ============
-function renderModes(){$('modes').innerHTML='';LEVELS.forEach(L=>{const btn=document.createElement('button');const locked=L.id>data.unlocked;btn.className='pill'+(L.id===cur.id?' active':'')+(locked?' locked':'');btn.textContent=L.name;btn.onclick=()=>{if(locked){show('还没解锁🔒','先通关前面的关卡','🔒');return}cur=L;wrongMode=false;resetLevel();renderModes();renderLevels();nextQ(false)};$('modes').appendChild(btn)})}
+function renderModes(){$('modes').innerHTML='';const all=LEVELS.concat([DAILY_LEVEL]);all.forEach(L=>{const btn=document.createElement('button');const locked=L.id!==99&&L.id>data.unlocked;btn.className='pill'+(L.id===cur.id?' active':'')+(locked?' locked':'');btn.textContent=(L.id===99?'📅 ':'')+L.name+(L.id===99&&data.dailyDone===today()?' ✓':'');btn.onclick=()=>{if(locked){show('还没解锁🔒','先通关前面的关卡','🔒');return}cur=L;wrongMode=false;resetLevel();renderModes();renderLevels();nextQ(false)};$('modes').appendChild(btn)})}
+$('gachaBtn').onclick=()=>{if(data.totalStars<GACHA_COST){show('星星不够💫','再答对一些题吧','🥺');return}data.totalStars-=GACHA_COST;const idx=Math.floor(Math.random()*GACHA_POOL.length);const isNew=!(data.gacha||[]).includes(idx);if(isNew){data.gacha=(data.gacha||[]).concat(idx)}const g=GACHA_POOL[idx];save();show(g.e+(isNew?' 新贴纸！':' 已有～'),(isNew?'恭喜获得「'+g.n+'」！':'已经有「'+g.n+'」了，返还 10💫')+((data.gacha||[]).length>=GACHA_POOL.length?'\n集齐了！奖励 100💫🎉':''),'🎁');if(!isNew)data.totalStars+=10;if((data.gacha||[]).length>=GACHA_POOL.length&&!data.gachaFull){data.gachaFull=true;data.totalStars+=100}save();renderAll()};
 
 // ============ 启动 ============
 renderModes();renderLevels();renderAll();nextQ(false);
 // 每分钟饱食度自然下降一点
 setInterval(()=>{data.pet.full=Math.max(0,data.pet.full-1);save();renderPet()},60000);
-</script></body></html># 乘法口诀星球
+</script></body></html>
+# 乘法口诀星球
 
 一个帮助小朋友背乘法口诀的网页小游戏，支持闯关、反向题、宠物养成、贴纸册和 BOSS 战。
 
